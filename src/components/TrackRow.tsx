@@ -55,7 +55,7 @@ export const TrackRow: React.FC<TrackRowProps> = ({
     >
       {showCover ? (
         <div className="relative w-11 h-11 rounded-2xl overflow-hidden shrink-0 bg-neutral-200 dark:bg-neutral-800 shadow-xs">
-          <CoverImage src={track.cover} alt={track.title} colors={track.colors} className="w-full h-full" />
+          <CoverImage src={track.cover} fallbackSrc={track.fallbackCover} alt={track.title} colors={track.colors} className="w-full h-full" />
           {isCurrent && (
             <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
               {isPlaying ? (

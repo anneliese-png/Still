@@ -54,12 +54,12 @@ function getDidYouMean(query: string): string | null {
 }
 
 const GENRE_COLORS: Record<string, [string, string]> = {
-  Ambient: ['#3b6fb6', '#6b8cae'],
-  Chill: ['#38507c', '#7a8ca8'],
-  Focus: ['#b4692e', '#574232'],
-  'Lo-fi': ['#2b4166', '#c98e4b'],
-  Jazz: ['#9e6532', '#3f3229'],
-  Acoustic: ['#8a5229', '#cf9863'],
+  Pop: ['#2563eb', '#38bdf8'],
+  Synthwave: ['#ec4899', '#3b82f6'],
+  'Alt-R&B': ['#7c3aed', '#4c1d95'],
+  Indie: ['#d97706', '#e11d48'],
+  Dance: ['#0ea5e9', '#6366f1'],
+  'UK Garage': ['#db2777', '#6d28d9'],
 };
 
 export const SearchView: React.FC = () => {

@@ -176,6 +176,7 @@ export const SpeedDialWheel: React.FC<SpeedDialWheelProps> = ({ tracks }) => {
             >
               <CoverImage
                 src={track.cover}
+                fallbackSrc={track.fallbackCover}
                 alt={track.title}
                 colors={track.colors}
                 className="w-full h-full"

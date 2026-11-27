@@ -58,23 +58,25 @@ interface PersistedState {
   playerStyle: PlayerStyle;
 }
 
-const STORAGE_KEY = 'still_streaming_v1';
+const STORAGE_KEY = 'still_streaming_v3';
+
+const VALID_TRACK_IDS = new Set(TRACKS.map((t) => t.id));
 
 const DEFAULT_PLAYLISTS: Playlist[] = [
   {
-    id: 'pl-night-study',
-    name: 'Late Study',
-    description: 'Warm focus instrumentals & midnight rain beats',
-    trackIds: ['t-slow-orbit', 't-night-bus', 't-rainy-window', 't-first-frost'],
-    colors: ['#38507c', '#b4692e'],
+    id: 'pl-vice-nights',
+    name: 'Vice Nights',
+    description: 'GTA VI soundtrack cuts & late-night alt-R&B',
+    trackIds: ['t-flower-hurricane', 't-fast-emotion', 't-wherever-you-are', 't-die-for-me'],
+    colors: ['#ec4899', '#3b82f6'],
     createdAt: Date.now() - 86400000 * 3,
   },
   {
-    id: 'pl-sunday-coffee',
-    name: 'Sunday Acoustic',
-    description: 'Cedar guitar and quiet morning jazz',
-    trackIds: ['t-paper-lanterns', 't-amber-hours', 't-low-tide', 't-cedar-strings'],
-    colors: ['#9e6532', '#3c6268'],
+    id: 'pl-midnight-pop',
+    name: 'Midnight Drive',
+    description: 'Pop anthems, UK garage & warm indie favorites',
+    trackIds: ['t-those-eyes', 't-break-free', 't-illegal', 't-we-found-love'],
+    colors: ['#6366f1', '#f59e0b'],
     createdAt: Date.now() - 86400000,
   },
 ];
@@ -83,11 +85,11 @@ function loadPersisted(): PersistedState {
   const fallback: PersistedState = {
     recentlyPlayed: DEFAULT_SPEED_DIAL_IDS,
     pinnedSpeedDialIds: [],
-    likedIds: ['t-low-tide', 't-night-bus', 't-paper-lanterns'],
-    followedArtistIds: ['marlow', 'calder'],
-    downloadedMap: { 't-low-tide': 320, 't-night-bus': 320 },
+    likedIds: ['t-flower-hurricane', 't-wherever-you-are', 't-those-eyes', 't-we-found-love'],
+    followedArtistIds: ['gta-vi', 'chase-atlantic', 'pinkpantheress', 'rihanna'],
+    downloadedMap: { 't-flower-hurricane': 320, 't-wherever-you-are': 320, 't-those-eyes': 320 },
     playlists: DEFAULT_PLAYLISTS,
-    recentSearches: ['Ambient', 'Calder', 'Night Bus'],
+    recentSearches: ['Chase Atlantic', 'GTA VI', 'Those Eyes'],
     appearance: 'system',
     accentTheme: 'auto',
     downloadQuality: 320,
@@ -108,13 +110,19 @@ function loadPersisted(): PersistedState {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<PersistedState>;
+    const cleanRecents = Array.isArray(parsed.recentlyPlayed)
+      ? parsed.recentlyPlayed.filter((id) => VALID_TRACK_IDS.has(id))
+      : [];
     return {
       ...fallback,
       ...parsed,
-      recentlyPlayed:
-        Array.isArray(parsed.recentlyPlayed) && parsed.recentlyPlayed.length > 0
-          ? parsed.recentlyPlayed
-          : fallback.recentlyPlayed,
+      recentlyPlayed: cleanRecents.length > 0 ? cleanRecents : fallback.recentlyPlayed,
+      likedIds: Array.isArray(parsed.likedIds)
+        ? parsed.likedIds.filter((id) => VALID_TRACK_IDS.has(id))
+        : fallback.likedIds,
+      pinnedSpeedDialIds: Array.isArray(parsed.pinnedSpeedDialIds)
+        ? parsed.pinnedSpeedDialIds.filter((id) => VALID_TRACK_IDS.has(id))
+        : fallback.pinnedSpeedDialIds,
       playlists: Array.isArray(parsed.playlists) ? parsed.playlists : fallback.playlists,
     };
   } catch {
@@ -135,6 +143,7 @@ interface MusicContextValue {
   currentTrack: Track;
   isPlaying: boolean;
   position: number;
+  playableDuration: number;
   queue: string[];
   queueIndex: number;
   shuffle: boolean;
@@ -239,6 +248,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [position, setPosition] = useState(0);
+  const [playableDuration, setPlayableDuration] = useState(30);
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState<RepeatMode>('off');
   const [volume, setVolumeState] = useState(initial.volume);
@@ -435,8 +445,9 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Advance track logic (used by both manual Next and natural track end)
   const advanceTrack = useCallback(
     (auto: boolean) => {
-      // If Sleep Timer is set to "End of current track", stop when track finishes naturally!
       if (auto && sleepTimer.mode === 'end_of_track') {
+        audioEngine.pause();
+        audioEngine.seek(0);
         setIsPlaying(false);
         setPosition(0);
         audioEngine.setFadeMultiplier(1);
@@ -446,6 +457,8 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
 
       if (auto && repeat === 'one') {
+        audioEngine.seek(0);
+        void audioEngine.play(currentTrack);
         setPosition(0);
         return;
       }
@@ -469,7 +482,6 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return;
       }
 
-      // Queue reached the end
       if (repeat === 'all') {
         setQueueIndex(0);
         setPosition(0);
@@ -478,7 +490,6 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
 
       if (auto && autoplayRadio) {
-        // Append similar-genre or fresh track automatically like a real streaming platform
         const candidates = TRACKS.filter((t) => !queue.includes(t.id));
         const pool = candidates.length > 0 ? candidates : TRACKS.filter((t) => t.id !== currentTrackId);
         const pick =
@@ -493,6 +504,8 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
 
       if (auto) {
+        audioEngine.pause();
+        audioEngine.seek(0);
         setIsPlaying(false);
         setQueueIndex(0);
         setPosition(0);
@@ -504,7 +517,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     },
     [
       autoplayRadio,
-      currentTrack.genre,
+      currentTrack,
       currentTrackId,
       queue,
       queueIndex,
@@ -516,57 +529,61 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     ]
   );
 
-  // Refs for clean animation / audio step loop
-  const lastStepRef = useRef<number>(-1);
   const posRef = useRef<number>(0);
   posRef.current = position;
   const advanceRef = useRef(advanceTrack);
   advanceRef.current = advanceTrack;
 
+  // Bind HTMLAudioElement callbacks once
   useEffect(() => {
-    lastStepRef.current = -1;
-  }, [currentTrackId]);
+    audioEngine.setCallbacks({
+      onTimeUpdate: (time) => {
+        setPosition(time);
+      },
+      onDurationChange: (dur) => {
+        if (Number.isFinite(dur) && dur > 0) {
+          setPlayableDuration(dur);
+        }
+      },
+      onEnded: () => {
+        advanceRef.current(true);
+      },
+      onError: (msg) => {
+        showToast(msg);
+      },
+    });
+  }, [showToast]);
 
+  // Load current track into audio engine whenever track or playing state changes
+  useEffect(() => {
+    setPlayableDuration(30);
+    void audioEngine.loadTrack(currentTrack, isPlaying);
+  }, [currentTrack, isPlaying]);
+
+  // Smooth high-frequency progress & crossfade envelope polling while playing
   useEffect(() => {
     if (!isPlaying) return;
-    audioEngine.ensureContext();
-    let lastTime = performance.now();
 
     const interval = window.setInterval(() => {
-      const now = performance.now();
-      const dt = (now - lastTime) / 1000;
-      lastTime = now;
+      const time = audioEngine.getCurrentTime();
+      const dur = audioEngine.getDuration() ?? playableDuration;
+      setPosition(time);
 
-      const nextPos = posRef.current + dt;
-      if (nextPos >= currentTrack.duration) {
-        lastStepRef.current = -1;
-        advanceRef.current(true);
-        return;
-      }
-
-      // Gentle crossfade envelope at end/start if enabled
-      if (crossfadeSec > 0 && sleepTimer.mode !== 'minutes') {
-        const remaining = currentTrack.duration - nextPos;
-        if (remaining < crossfadeSec) {
-          audioEngine.setFadeMultiplier(Math.max(0.15, remaining / crossfadeSec));
-        } else if (nextPos < Math.min(1.5, crossfadeSec)) {
-          audioEngine.setFadeMultiplier(Math.min(1, 0.3 + nextPos / Math.min(1.5, crossfadeSec)));
+      if (crossfadeSec > 0 && sleepTimer.mode !== 'minutes' && dur > 0) {
+        const remaining = dur - time;
+        const fadeWindow = Math.min(crossfadeSec, dur * 0.25);
+        if (remaining < fadeWindow && remaining >= 0) {
+          audioEngine.setFadeMultiplier(Math.max(0.15, remaining / fadeWindow));
+        } else if (time < Math.min(1.2, fadeWindow)) {
+          audioEngine.setFadeMultiplier(Math.min(1, 0.35 + time / Math.min(1.2, fadeWindow)));
         } else {
           audioEngine.setFadeMultiplier(1);
         }
       }
-
-      const step = Math.floor(nextPos / (60 / currentTrack.bpm / 2));
-      if (step !== lastStepRef.current) {
-        lastStepRef.current = step;
-        audioEngine.triggerStep(currentTrack, step);
-      }
-
-      setPosition(nextPos);
     }, 80);
 
     return () => window.clearInterval(interval);
-  }, [isPlaying, currentTrack, crossfadeSec, sleepTimer.mode]);
+  }, [isPlaying, playableDuration, crossfadeSec, sleepTimer.mode]);
 
   // Sleep Timer countdown effect (runs every 1s when mode === 'minutes')
   useEffect(() => {
@@ -577,12 +594,12 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (prev.mode !== 'minutes') return prev;
         const nextRem = prev.remainingSeconds - 1;
 
-        // Smooth audio fade-out over the last 5 seconds
         if (nextRem <= 5 && nextRem > 0) {
           audioEngine.setFadeMultiplier(nextRem / 5);
         }
 
         if (nextRem <= 0) {
+          audioEngine.pause();
           setIsPlaying(false);
           audioEngine.setFadeMultiplier(1);
           showToast('Sleep timer ended · Playback paused');
@@ -601,16 +618,21 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const next = !prev;
       if (next) {
         audioEngine.setFadeMultiplier(1);
+        void audioEngine.play(currentTrack);
         recordRecentPlay(currentTrackId);
+      } else {
+        audioEngine.pause();
       }
       return next;
     });
-  }, [currentTrackId, recordRecentPlay]);
+  }, [currentTrack, currentTrackId, recordRecentPlay]);
 
   const playTrack = useCallback(
     (trackId: string, newQueue?: string[]) => {
       audioEngine.ensureContext();
       audioEngine.setFadeMultiplier(1);
+      const track = getTrackById(trackId);
+
       if (newQueue && newQueue.length > 0) {
         const idx = newQueue.indexOf(trackId);
         setQueue(newQueue);
@@ -620,8 +642,6 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (existingIdx >= 0) {
           setQueueIndex(existingIdx);
         } else {
-          // Put track into queue context with album or all tracks
-          const track = getTrackById(trackId);
           const album = ALBUMS.find((a) => a.id === track.albumId);
           const base = album
             ? [
@@ -633,9 +653,10 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setQueueIndex(Math.max(0, base.indexOf(trackId)));
         }
       }
+
       setPosition(0);
-      lastStepRef.current = -1;
       setIsPlaying(true);
+      void audioEngine.loadTrack(track, true);
       recordRecentPlay(trackId);
     },
     [queue, recordRecentPlay]
@@ -656,12 +677,13 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
         startIndex = 0;
       }
+      const chosenId = list[startIndex];
       setQueue(list);
       setQueueIndex(startIndex);
       setPosition(0);
-      lastStepRef.current = -1;
       setIsPlaying(true);
-      recordRecentPlay(list[startIndex]);
+      void audioEngine.loadTrack(getTrackById(chosenId), true);
+      recordRecentPlay(chosenId);
     },
     [recordRecentPlay]
   );
@@ -676,24 +698,24 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     audioEngine.ensureContext();
     audioEngine.setFadeMultiplier(1);
     if (posRef.current > 3) {
+      audioEngine.seek(0);
       setPosition(0);
-      lastStepRef.current = -1;
       return;
     }
     const prevIdx = queueIndex - 1 < 0 ? queue.length - 1 : queueIndex - 1;
     setQueueIndex(prevIdx);
     setPosition(0);
-    lastStepRef.current = -1;
     recordRecentPlay(queue[prevIdx]);
   }, [queue, queueIndex, recordRecentPlay]);
 
   const seekTo = useCallback(
     (seconds: number) => {
-      const clamped = Math.max(0, Math.min(currentTrack.duration, seconds));
+      const maxDur = audioEngine.getDuration() ?? playableDuration;
+      const clamped = Math.max(0, Math.min(maxDur, seconds));
+      audioEngine.seek(clamped);
       setPosition(clamped);
-      lastStepRef.current = -1;
     },
-    [currentTrack.duration]
+    [playableDuration]
   );
 
   const toggleShuffle = useCallback(() => {
@@ -757,8 +779,8 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       audioEngine.ensureContext();
       setQueueIndex(index);
       setPosition(0);
-      lastStepRef.current = -1;
       setIsPlaying(true);
+      void audioEngine.loadTrack(getTrackById(queue[index]), true);
       recordRecentPlay(queue[index]);
     },
     [queue, recordRecentPlay]
@@ -795,17 +817,19 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       if (downloadingIds.includes(trackId)) return;
       setDownloadingIds((prev) => [...prev, trackId]);
-      window.setTimeout(() => {
+      const track = getTrackById(trackId);
+      void audioEngine.cacheTrackAudio(track).then(() => {
         setDownloadingIds((prev) => prev.filter((id) => id !== trackId));
         setDownloadedMap((prev) => ({ ...prev, [trackId]: downloadQuality }));
         showToast(`Downloaded at ${downloadQuality} kbps`);
-      }, 900);
+      });
     },
     [downloadQuality, downloadedMap, downloadingIds, showToast]
   );
 
   const removeDownload = useCallback(
     (trackId: string) => {
+      void audioEngine.uncacheTrackAudio(getTrackById(trackId));
       setDownloadedMap((prev) => {
         const copy = { ...prev };
         delete copy[trackId];
@@ -921,10 +945,10 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setSleepTimer({
       mode: 'end_of_track',
       durationMinutes: 0,
-      remainingSeconds: Math.max(0, Math.floor(currentTrack.duration - posRef.current)),
+      remainingSeconds: Math.max(0, Math.floor(playableDuration - posRef.current)),
     });
     showToast('Sleep timer set for end of current track');
-  }, [currentTrack.duration, showToast]);
+  }, [playableDuration, showToast]);
 
   const extendSleepTimer = useCallback(
     (minutes: number) => {
@@ -960,7 +984,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       title: currentTrack.title,
       artist: currentTrack.artist,
       album: currentTrack.albumTitle,
-      artwork: [{ src: currentTrack.cover, sizes: '512x512', type: 'image/jpeg' }],
+      artwork: [{ src: currentTrack.cover, sizes: '600x600', type: 'image/jpeg' }],
     });
     navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
     navigator.mediaSession.setActionHandler('play', () => togglePlay());
@@ -979,6 +1003,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     currentTrack,
     isPlaying,
     position,
+    playableDuration,
     queue,
     queueIndex,
     shuffle,

@@ -40,6 +40,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = ({ onClose }) => {
     currentTrack,
     isPlaying,
     position,
+    playableDuration,
     queue,
     queueIndex,
     shuffle,
@@ -224,6 +225,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = ({ onClose }) => {
                   <div className="relative w-[212px] h-[278px] rounded-b-[999px] rounded-t-xl overflow-hidden bg-neutral-900">
                     <CoverImage
                       src={currentTrack.cover}
+                      fallbackSrc={currentTrack.fallbackCover}
                       alt={`${currentTrack.title} artwork`}
                       colors={currentTrack.colors}
                       className="w-full h-full transition-transform duration-700 group-hover:scale-[1.03]"
@@ -245,7 +247,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = ({ onClose }) => {
                 <div className="-mt-[94px] w-full flex flex-col items-center z-10">
                   <ArcScrubber
                     position={position}
-                    duration={currentTrack.duration}
+                    duration={playableDuration}
                     onSeek={seekTo}
                   />
                 </div>
@@ -258,7 +260,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = ({ onClose }) => {
                   <span className="text-neutral-400" aria-hidden="true">
                     /
                   </span>
-                  <span className="text-neutral-400">{formatTimePadded(currentTrack.duration)}</span>
+                  <span className="text-neutral-400">{formatTimePadded(playableDuration)}</span>
                 </div>
               </div>
             </div>
@@ -300,6 +302,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = ({ onClose }) => {
                     <div className="absolute inset-[18%] rounded-full overflow-hidden ring-2 ring-black/60 shadow-inner">
                       <CoverImage
                         src={currentTrack.cover}
+                        fallbackSrc={currentTrack.fallbackCover}
                         alt={`${currentTrack.title} artwork`}
                         colors={currentTrack.colors}
                         className="w-full h-full"
@@ -337,9 +340,9 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = ({ onClose }) => {
                 <input
                   type="range"
                   min={0}
-                  max={currentTrack.duration}
+                  max={playableDuration}
                   step={1}
-                  value={Math.min(currentTrack.duration, Math.floor(position))}
+                  value={Math.min(playableDuration, Math.floor(position))}
                   aria-label="Seek track position"
                   onChange={(e) => seekTo(Number(e.target.value))}
                   className="w-full h-1.5 cursor-pointer"
@@ -347,7 +350,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = ({ onClose }) => {
                 />
                 <div className="flex items-center justify-between text-[11px] font-bold tabular-nums text-neutral-500 dark:text-neutral-400">
                   <span>{formatTimePadded(position)}</span>
-                  <span>{formatTimePadded(currentTrack.duration)}</span>
+                  <span>{formatTimePadded(playableDuration)}</span>
                 </div>
               </div>
             </div>
@@ -372,6 +375,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = ({ onClose }) => {
                   >
                     <CoverImage
                       src={currentTrack.cover}
+                      fallbackSrc={currentTrack.fallbackCover}
                       alt={`${currentTrack.title} artwork`}
                       colors={currentTrack.colors}
                       className="w-full h-full"
@@ -412,7 +416,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = ({ onClose }) => {
                   <div className="text-right shrink-0 tabular-nums">
                     <div className="text-xs font-extrabold">{formatTimePadded(position)}</div>
                     <div className="text-[10px] font-semibold text-neutral-400">
-                      {formatTimePadded(currentTrack.duration)}
+                      {formatTimePadded(playableDuration)}
                     </div>
                   </div>
                 </button>
@@ -423,9 +427,9 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = ({ onClose }) => {
                 <input
                   type="range"
                   min={0}
-                  max={currentTrack.duration}
+                  max={playableDuration}
                   step={1}
-                  value={Math.min(currentTrack.duration, Math.floor(position))}
+                  value={Math.min(playableDuration, Math.floor(position))}
                   aria-label="Seek track position"
                   onChange={(e) => seekTo(Number(e.target.value))}
                   className="w-full h-1.5 cursor-pointer"

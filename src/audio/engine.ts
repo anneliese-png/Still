@@ -1,106 +1,329 @@
 import { Track } from '../types/music';
 
-const midiToFreq = (midi: number) => 440 * Math.pow(2, (midi - 69) / 12);
-
 const EQ_FREQUENCIES = [60, 230, 910, 3600, 14000];
+const AUDIO_CACHE_NAME = 'still-audio-v1';
+
+interface PlaybackCallbacks {
+  onTimeUpdate: (time: number) => void;
+  onDurationChange: (duration: number) => void;
+  onEnded: () => void;
+  onError: (msg: string) => void;
+}
 
 class StillAudioEngine {
   private ctx: AudioContext | null = null;
+  private audio: HTMLAudioElement | null = null;
+  private mediaSource: MediaElementAudioSourceNode | null = null;
   private masterGain: GainNode | null = null;
   private fadeGain: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private eqFilters: BiquadFilterNode[] = [];
   private analyser: AnalyserNode | null = null;
-  private noiseBuffer: AudioBuffer | null = null;
+
+  private directMode = false;
   private volume = 0.72;
   private fadeMultiplier = 1;
   private normalized = true;
   private eqGains: [number, number, number, number, number] = [0, 0, 0, 0, 0];
 
+  private loadedTrackId: string | null = null;
+  private activeObjectUrl: string | null = null;
+  private loadToken = 0;
+  private callbacks: PlaybackCallbacks | null = null;
+
+  setCallbacks(callbacks: PlaybackCallbacks) {
+    this.callbacks = callbacks;
+  }
+
+  private createAudioElement(useCors: boolean): HTMLAudioElement {
+    const audio = new Audio();
+    audio.preload = 'auto';
+    if (useCors) {
+      audio.crossOrigin = 'anonymous';
+    }
+    audio.setAttribute('playsinline', 'true');
+
+    audio.addEventListener('loadedmetadata', () => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        this.callbacks?.onDurationChange(audio.duration);
+      }
+    });
+
+    audio.addEventListener('durationchange', () => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        this.callbacks?.onDurationChange(audio.duration);
+      }
+    });
+
+    audio.addEventListener('timeupdate', () => {
+      this.callbacks?.onTimeUpdate(audio.currentTime || 0);
+    });
+
+    audio.addEventListener('ended', () => {
+      this.callbacks?.onEnded();
+    });
+
+    return audio;
+  }
+
   ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
 
-    if (!this.ctx) {
+    if (!this.audio) {
+      this.audio = this.createAudioElement(true);
+    }
+
+    if (!this.ctx && !this.directMode) {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return null;
 
-      try {
-        const ctx = new AudioCtx();
-        this.ctx = ctx;
+      if (AudioCtx) {
+        try {
+          const ctx = new AudioCtx();
+          this.ctx = ctx;
 
-        this.masterGain = ctx.createGain();
-        this.masterGain.gain.value = this.volume;
+          this.masterGain = ctx.createGain();
+          this.masterGain.gain.value = this.volume;
 
-        this.fadeGain = ctx.createGain();
-        this.fadeGain.gain.value = this.fadeMultiplier;
+          this.fadeGain = ctx.createGain();
+          this.fadeGain.gain.value = this.fadeMultiplier;
 
-        // 5-band graphic EQ
-        this.eqFilters = EQ_FREQUENCIES.map((freq, index) => {
-          const filter = ctx.createBiquadFilter();
-          if (index === 0) filter.type = 'lowshelf';
-          else if (index === EQ_FREQUENCIES.length - 1) filter.type = 'highshelf';
-          else filter.type = 'peaking';
-          filter.frequency.value = freq;
-          filter.Q.value = 1.0;
-          filter.gain.value = this.eqGains[index] ?? 0;
-          return filter;
-        });
+          // 5-band graphic EQ
+          this.eqFilters = EQ_FREQUENCIES.map((freq, index) => {
+            const filter = ctx.createBiquadFilter();
+            if (index === 0) filter.type = 'lowshelf';
+            else if (index === EQ_FREQUENCIES.length - 1) filter.type = 'highshelf';
+            else filter.type = 'peaking';
+            filter.frequency.value = freq;
+            filter.Q.value = 1.0;
+            filter.gain.value = this.eqGains[index] ?? 0;
+            return filter;
+          });
 
-        this.compressor = ctx.createDynamicsCompressor();
-        this.compressor.threshold.value = this.normalized ? -18 : 0;
-        this.compressor.ratio.value = this.normalized ? 4 : 1;
+          this.compressor = ctx.createDynamicsCompressor();
+          this.compressor.threshold.value = this.normalized ? -18 : 0;
+          this.compressor.ratio.value = this.normalized ? 4 : 1;
 
-        const warmthFilter = ctx.createBiquadFilter();
-        warmthFilter.type = 'lowpass';
-        warmthFilter.frequency.value = 4200;
+          this.analyser = ctx.createAnalyser();
+          this.analyser.fftSize = 64;
+          this.analyser.smoothingTimeConstant = 0.82;
 
-        this.analyser = ctx.createAnalyser();
-        this.analyser.fftSize = 64;
-        this.analyser.smoothingTimeConstant = 0.82;
+          this.mediaSource = ctx.createMediaElementSource(this.audio);
+          this.mediaSource.connect(this.masterGain);
+          this.masterGain.connect(this.fadeGain);
 
-        // Wire chain: masterGain -> fadeGain -> EQ[0..4] -> warmthFilter -> compressor -> analyser -> destination
-        this.masterGain.connect(this.fadeGain);
-        let node: AudioNode = this.fadeGain;
-        for (const eq of this.eqFilters) {
-          node.connect(eq);
-          node = eq;
+          let node: AudioNode = this.fadeGain;
+          for (const eq of this.eqFilters) {
+            node.connect(eq);
+            node = eq;
+          }
+          node.connect(this.compressor);
+          this.compressor.connect(this.analyser);
+          this.analyser.connect(ctx.destination);
+          this.audio.volume = 1;
+        } catch {
+          this.directMode = true;
+          this.ctx = null;
+          if (this.audio) {
+            this.audio.volume = this.volume * this.fadeMultiplier;
+          }
         }
-        node.connect(warmthFilter);
-        warmthFilter.connect(this.compressor);
-        this.compressor.connect(this.analyser);
-        this.analyser.connect(ctx.destination);
-
-        // Create soft filtered noise buffer for gentle lo-fi/jazz brush texture
-        const bufLen = ctx.sampleRate * 0.25;
-        const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
-        const data = buf.getChannelData(0);
-        for (let i = 0; i < bufLen; i++) {
-          data[i] = (Math.random() * 2 - 1) * 0.35;
-        }
-        this.noiseBuffer = buf;
-      } catch {
-        this.ctx = null;
+      } else {
+        this.directMode = true;
       }
     }
 
     if (this.ctx && this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
+
     return this.ctx;
+  }
+
+  private async resolveStreamUrl(track: Track): Promise<string | null> {
+    // 1. Check offline Cache API first
+    if (typeof window !== 'undefined' && 'caches' in window && track.previewUrl) {
+      try {
+        const cache = await window.caches.open(AUDIO_CACHE_NAME);
+        const cached = await cache.match(track.previewUrl);
+        if (cached) {
+          const blob = await cached.blob();
+          if (this.activeObjectUrl) {
+            URL.revokeObjectURL(this.activeObjectUrl);
+          }
+          this.activeObjectUrl = URL.createObjectURL(blob);
+          return this.activeObjectUrl;
+        }
+      } catch {
+        // Ignore cache read error
+      }
+    }
+
+    // 2. Use track's official preview stream
+    if (track.previewUrl) return track.previewUrl;
+
+    // 3. Fallback: dynamic iTunes lookup by track ID
+    if (track.itunesTrackId) {
+      try {
+        const res = await fetch(
+          `https://itunes.apple.com/lookup?id=${track.itunesTrackId}&entity=song`
+        );
+        const json = (await res.json()) as { results?: Array<{ previewUrl?: string }> };
+        const freshUrl = json.results?.[0]?.previewUrl;
+        if (freshUrl) return freshUrl;
+      } catch {
+        // Ignore lookup error
+      }
+    }
+
+    return null;
+  }
+
+  private async refreshItunesPreview(track: Track): Promise<string | null> {
+    if (!track.itunesTrackId) return null;
+    try {
+      const res = await fetch(
+        `https://itunes.apple.com/lookup?id=${track.itunesTrackId}&entity=song`
+      );
+      const json = (await res.json()) as { results?: Array<{ previewUrl?: string }> };
+      return json.results?.[0]?.previewUrl ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async loadTrack(track: Track, autoPlay: boolean): Promise<void> {
+    const token = ++this.loadToken;
+    this.ensureContext();
+    const audio = this.audio;
+    if (!audio) return;
+
+    // Same track already loaded
+    if (this.loadedTrackId === track.id && audio.src) {
+      if (autoPlay) {
+        try {
+          await audio.play();
+        } catch {
+          // Autoplay gesture restriction handled by user tap
+        }
+      } else {
+        audio.pause();
+      }
+      return;
+    }
+
+    audio.pause();
+    this.loadedTrackId = track.id;
+
+    const url = await this.resolveStreamUrl(track);
+    if (token !== this.loadToken) return;
+
+    if (!url) {
+      this.callbacks?.onError('Audio stream unavailable for this track');
+      return;
+    }
+
+    audio.src = url;
+    audio.currentTime = 0;
+
+    if (autoPlay) {
+      try {
+        await audio.play();
+      } catch (err) {
+        if (token !== this.loadToken) return;
+        // If CORS or stale URL blocked Web Audio playback, try refreshing or switching to direct HTMLAudio
+        const fresh = await this.refreshItunesPreview(track);
+        if (token !== this.loadToken) return;
+
+        if (fresh && fresh !== url) {
+          audio.src = fresh;
+          try {
+            await audio.play();
+            return;
+          } catch {
+            // Fall through to direct fallback
+          }
+        }
+
+        // Fallback: direct <audio> without crossOrigin restriction
+        if (!this.directMode) {
+          this.switchToDirectAudio(fresh || url, autoPlay);
+          return;
+        }
+
+        if ((err as Error)?.name !== 'NotAllowedError') {
+          this.callbacks?.onError('Unable to stream track right now');
+        }
+      }
+    }
+  }
+
+  private switchToDirectAudio(url: string, autoPlay: boolean) {
+    this.directMode = true;
+    const oldPos = this.audio?.currentTime ?? 0;
+    this.audio?.pause();
+    const nextAudio = this.createAudioElement(false);
+    nextAudio.volume = this.volume * this.fadeMultiplier;
+    nextAudio.src = url;
+    nextAudio.currentTime = oldPos;
+    this.audio = nextAudio;
+    if (autoPlay) {
+      void nextAudio.play().catch(() => {
+        this.callbacks?.onError('Tap play to start audio');
+      });
+    }
+  }
+
+  async play(track: Track): Promise<void> {
+    this.ensureContext();
+    if (!this.audio || this.loadedTrackId !== track.id || !this.audio.src) {
+      await this.loadTrack(track, true);
+      return;
+    }
+    try {
+      await this.audio.play();
+    } catch {
+      await this.loadTrack(track, true);
+    }
+  }
+
+  pause() {
+    this.audio?.pause();
+  }
+
+  seek(seconds: number) {
+    if (!this.audio) return;
+    const maxDur =
+      Number.isFinite(this.audio.duration) && this.audio.duration > 0
+        ? this.audio.duration
+        : seconds;
+    this.audio.currentTime = Math.max(0, Math.min(maxDur, seconds));
+  }
+
+  getCurrentTime(): number {
+    return this.audio?.currentTime ?? 0;
+  }
+
+  getDuration(): number | null {
+    const d = this.audio?.duration;
+    return d && Number.isFinite(d) && d > 0 ? d : null;
   }
 
   setVolume(val: number) {
     this.volume = Math.max(0, Math.min(1, val));
-    if (this.masterGain && this.ctx) {
+    if (this.directMode && this.audio) {
+      this.audio.volume = this.volume * this.fadeMultiplier;
+    } else if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.04);
     }
   }
 
   setFadeMultiplier(val: number) {
     this.fadeMultiplier = Math.max(0, Math.min(1, val));
-    if (this.fadeGain && this.ctx) {
+    if (this.directMode && this.audio) {
+      this.audio.volume = this.volume * this.fadeMultiplier;
+    } else if (this.fadeGain && this.ctx) {
       this.fadeGain.gain.setTargetAtTime(this.fadeMultiplier, this.ctx.currentTime, 0.08);
     }
   }
@@ -125,99 +348,39 @@ class StillAudioEngine {
   }
 
   getSpectrumData(target: Uint8Array<ArrayBuffer>) {
-    if (this.analyser) {
+    if (this.analyser && !this.directMode) {
       this.analyser.getByteFrequencyData(target);
     } else {
       target.fill(0);
     }
   }
 
-  private playTone(freq: number, dur: number, vol: number, type: OscillatorType, detune = 0) {
-    if (!this.ctx || !this.masterGain) return;
-    const t = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = type;
-    osc.frequency.value = freq;
-    osc.detune.value = detune;
-
-    gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.linearRampToValueAtTime(vol, t + 0.025);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-
-    osc.connect(gain);
-    gain.connect(this.masterGain);
-    osc.start(t);
-    osc.stop(t + dur + 0.06);
+  async cacheTrackAudio(track: Track): Promise<boolean> {
+    if (typeof window === 'undefined' || !('caches' in window) || !track.previewUrl) {
+      return false;
+    }
+    try {
+      const cache = await window.caches.open(AUDIO_CACHE_NAME);
+      const res = await fetch(track.previewUrl);
+      if (res.ok) {
+        await cache.put(track.previewUrl, res);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
   }
 
-  private playBrush(dur: number, vol: number, highpassHz = 2800) {
-    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
-    const t = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = highpassHz;
-    filter.Q.value = 1.4;
-
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.linearRampToValueAtTime(vol, t + 0.008);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.masterGain);
-    src.start(t);
-    src.stop(t + dur + 0.02);
-  }
-
-  triggerStep(track: Track, stepIndex: number) {
-    if (!this.ctx || this.ctx.state !== 'running') return;
-
-    const stepDur = 60 / track.bpm / 2;
-    const chordProgression = [0, -4, -2, -5];
-    const chordOffset = chordProgression[Math.floor(stepIndex / 16) % chordProgression.length];
-    const scaleNote = track.scale[stepIndex % track.scale.length];
-
-    // Lead / Arpeggio voice
-    const skipStep = track.groove === 'ambient' && stepIndex % 3 === 2;
-    if (!skipStep) {
-      const leadMidi = track.root + chordOffset + scaleNote + 12;
-      const leadVol = track.groove === 'acoustic' ? 0.14 : 0.12;
-      this.playTone(midiToFreq(leadMidi), stepDur * 2.8, leadVol, track.waveform);
+  async uncacheTrackAudio(track: Track): Promise<void> {
+    if (typeof window === 'undefined' || !('caches' in window) || !track.previewUrl) {
+      return;
     }
-
-    // Warm Bass foundation on bar / half-bar
-    if (stepIndex % 8 === 0) {
-      const bassMidi = track.root + chordOffset - 12;
-      this.playTone(midiToFreq(bassMidi), stepDur * 6.5, 0.22, 'sine');
-    }
-
-    // Lush Pad / Harmonic 5th & 7th
-    if (stepIndex % 16 === 0) {
-      const padRoot = track.root + chordOffset;
-      this.playTone(midiToFreq(padRoot + 7), stepDur * 10, 0.06, 'sine', -4);
-      this.playTone(midiToFreq(padRoot + 12), stepDur * 10, 0.05, 'sine', 4);
-    }
-
-    // Shimmer octave accent
-    if (stepIndex % 16 === 4 || (track.groove === 'acoustic' && stepIndex % 8 === 6)) {
-      this.playTone(midiToFreq(track.root + chordOffset + 19), stepDur * 5, 0.055, 'sine');
-    }
-
-    // Subtle groove percussion for Lo-fi, Jazz, Focus
-    if (track.groove === 'lofi' || track.groove === 'jazz') {
-      if (stepIndex % 4 === 2) {
-        this.playBrush(0.08, 0.045, 3600);
-      }
-      if (stepIndex % 8 === 4) {
-        this.playBrush(0.11, 0.06, 1600);
-      }
-    } else if (track.groove === 'focus' && stepIndex % 4 === 0) {
-      this.playTone(midiToFreq(track.root - 24), 0.14, 0.12, 'sine');
+    try {
+      const cache = await window.caches.open(AUDIO_CACHE_NAME);
+      await cache.delete(track.previewUrl);
+    } catch {
+      // Ignore cache delete error
     }
   }
 }

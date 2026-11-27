@@ -1,4 +1,4 @@
-export type Genre = 'Ambient' | 'Chill' | 'Focus' | 'Lo-fi' | 'Jazz' | 'Acoustic';
+export type Genre = 'Pop' | 'Synthwave' | 'Alt-R&B' | 'Indie' | 'Dance' | 'UK Garage';
 
 export type WaveformType = 'sine' | 'triangle';
 
@@ -27,6 +27,9 @@ export interface Track {
   plays: number;
   year: number;
   lyrics: LyricLine[];
+  previewUrl?: string;
+  itunesTrackId?: number;
+  fallbackCover?: string;
 }
 
 export interface Album {

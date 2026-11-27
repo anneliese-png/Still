@@ -48,6 +48,7 @@ export const SpeedDialTiles: React.FC<SpeedDialTilesProps> = ({ tracks }) => {
             <div className="relative aspect-square rounded-xl overflow-hidden bg-neutral-900">
               <CoverImage
                 src={track.cover}
+                fallbackSrc={track.fallbackCover}
                 alt={track.title}
                 colors={track.colors}
                 className="w-full h-full"

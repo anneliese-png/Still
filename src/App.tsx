@@ -57,6 +57,7 @@ const AppShell: React.FC = () => {
     currentTrack,
     isPlaying,
     position,
+    playableDuration,
     togglePlay,
     nextTrack,
     sleepTimer,
@@ -93,7 +94,7 @@ const AppShell: React.FC = () => {
   }, [togglePlay]);
 
   const progressPct =
-    currentTrack.duration > 0 ? Math.min(100, (position / currentTrack.duration) * 100) : 0;
+    playableDuration > 0 ? Math.min(100, (position / playableDuration) * 100) : 0;
 
   const detailKey = detailView
     ? `detail-${detailView.type}-${'id' in detailView ? detailView.id : ''}`
@@ -218,6 +219,7 @@ const AppShell: React.FC = () => {
             <div className="relative w-10 h-10 rounded-full overflow-hidden shrink-0 ring-2 ring-white/80 dark:ring-white/15">
               <CoverImage
                 src={currentTrack.cover}
+                fallbackSrc={currentTrack.fallbackCover}
                 alt={currentTrack.title}
                 colors={currentTrack.colors}
                 className="w-full h-full"

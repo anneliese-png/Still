@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Music2 } from 'lucide-react';
 
 interface CoverImageProps {
   src: string;
+  fallbackSrc?: string;
   alt: string;
   colors?: [string, string];
   className?: string;
@@ -10,13 +11,20 @@ interface CoverImageProps {
 
 export const CoverImage: React.FC<CoverImageProps> = ({
   src,
+  fallbackSrc,
   alt,
   colors = ['#272b36', '#4b5563'],
   className = '',
 }) => {
+  const [activeSrc, setActiveSrc] = useState(src);
   const [failed, setFailed] = useState(false);
 
-  if (failed || !src) {
+  useEffect(() => {
+    setActiveSrc(src);
+    setFailed(false);
+  }, [src]);
+
+  if (failed || !activeSrc) {
     return (
       <div
         className={`flex items-center justify-center text-white/75 ${className}`}
@@ -32,11 +40,17 @@ export const CoverImage: React.FC<CoverImageProps> = ({
 
   return (
     <img
-      src={src}
+      src={activeSrc}
       alt={alt}
       referrerPolicy="no-referrer"
       loading="lazy"
-      onError={() => setFailed(true)}
+      onError={() => {
+        if (fallbackSrc && activeSrc !== fallbackSrc) {
+          setActiveSrc(fallbackSrc);
+        } else {
+          setFailed(true);
+        }
+      }}
       className={`object-cover ${className}`}
     />
   );
