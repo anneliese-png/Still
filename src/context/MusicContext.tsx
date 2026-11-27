@@ -468,24 +468,30 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (nextIdx === queueIndex) {
           nextIdx = (queueIndex + 1) % queue.length;
         }
+        const nextId = queue[nextIdx];
         setQueueIndex(nextIdx);
         setPosition(0);
-        recordRecentPlay(queue[nextIdx]);
+        void audioEngine.loadTrack(getTrackById(nextId), auto ? true : isPlaying);
+        recordRecentPlay(nextId);
         return;
       }
 
       const nextIdx = queueIndex + 1;
       if (nextIdx < queue.length) {
+        const nextId = queue[nextIdx];
         setQueueIndex(nextIdx);
         setPosition(0);
-        recordRecentPlay(queue[nextIdx]);
+        void audioEngine.loadTrack(getTrackById(nextId), auto ? true : isPlaying);
+        recordRecentPlay(nextId);
         return;
       }
 
       if (repeat === 'all') {
+        const nextId = queue[0];
         setQueueIndex(0);
         setPosition(0);
-        recordRecentPlay(queue[0]);
+        void audioEngine.loadTrack(getTrackById(nextId), auto ? true : isPlaying);
+        recordRecentPlay(nextId);
         return;
       }
 
@@ -499,6 +505,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setQueue((prev) => [...prev, pick.id]);
         setQueueIndex(queue.length);
         setPosition(0);
+        void audioEngine.loadTrack(pick, true);
         recordRecentPlay(pick.id);
         return;
       }
@@ -510,15 +517,18 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setQueueIndex(0);
         setPosition(0);
       } else {
+        const nextId = queue[0];
         setQueueIndex(0);
         setPosition(0);
-        recordRecentPlay(queue[0]);
+        void audioEngine.loadTrack(getTrackById(nextId), isPlaying);
+        recordRecentPlay(nextId);
       }
     },
     [
       autoplayRadio,
       currentTrack,
       currentTrackId,
+      isPlaying,
       queue,
       queueIndex,
       recordRecentPlay,
@@ -554,9 +564,13 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   }, [showToast]);
 
-  // Load current track into audio engine whenever track or playing state changes
+  // Reset playableDuration when track changes
   useEffect(() => {
     setPlayableDuration(30);
+  }, [currentTrack.id]);
+
+  // Sync current track & playback state with audio engine
+  useEffect(() => {
     void audioEngine.loadTrack(currentTrack, isPlaying);
   }, [currentTrack, isPlaying]);
 
@@ -703,10 +717,12 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return;
     }
     const prevIdx = queueIndex - 1 < 0 ? queue.length - 1 : queueIndex - 1;
+    const prevId = queue[prevIdx];
     setQueueIndex(prevIdx);
     setPosition(0);
-    recordRecentPlay(queue[prevIdx]);
-  }, [queue, queueIndex, recordRecentPlay]);
+    void audioEngine.loadTrack(getTrackById(prevId), isPlaying);
+    recordRecentPlay(prevId);
+  }, [isPlaying, queue, queueIndex, recordRecentPlay]);
 
   const seekTo = useCallback(
     (seconds: number) => {

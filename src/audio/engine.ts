@@ -27,6 +27,8 @@ class StillAudioEngine {
   private eqGains: [number, number, number, number, number] = [0, 0, 0, 0, 0];
 
   private loadedTrackId: string | null = null;
+  private pendingTrackId: string | null = null;
+  private pendingAutoPlay = false;
   private activeObjectUrl: string | null = null;
   private loadToken = 0;
   private callbacks: PlaybackCallbacks | null = null;
@@ -141,42 +143,24 @@ class StillAudioEngine {
     return this.ctx;
   }
 
-  private async resolveStreamUrl(track: Track): Promise<string | null> {
-    // 1. Check offline Cache API first
-    if (typeof window !== 'undefined' && 'caches' in window && track.previewUrl) {
-      try {
-        const cache = await window.caches.open(AUDIO_CACHE_NAME);
-        const cached = await cache.match(track.previewUrl);
-        if (cached) {
-          const blob = await cached.blob();
-          if (this.activeObjectUrl) {
-            URL.revokeObjectURL(this.activeObjectUrl);
-          }
-          this.activeObjectUrl = URL.createObjectURL(blob);
-          return this.activeObjectUrl;
+  private async getCachedObjectUrl(track: Track): Promise<string | null> {
+    if (typeof window === 'undefined' || !('caches' in window) || !track.previewUrl) {
+      return null;
+    }
+    try {
+      const cache = await window.caches.open(AUDIO_CACHE_NAME);
+      const cached = await cache.match(track.previewUrl);
+      if (cached) {
+        const blob = await cached.blob();
+        if (this.activeObjectUrl) {
+          URL.revokeObjectURL(this.activeObjectUrl);
         }
-      } catch {
-        // Ignore cache read error
+        this.activeObjectUrl = URL.createObjectURL(blob);
+        return this.activeObjectUrl;
       }
+    } catch {
+      // Ignore cache read error
     }
-
-    // 2. Use track's official preview stream
-    if (track.previewUrl) return track.previewUrl;
-
-    // 3. Fallback: dynamic iTunes lookup by track ID
-    if (track.itunesTrackId) {
-      try {
-        const res = await fetch(
-          `https://itunes.apple.com/lookup?id=${track.itunesTrackId}&entity=song`
-        );
-        const json = (await res.json()) as { results?: Array<{ previewUrl?: string }> };
-        const freshUrl = json.results?.[0]?.previewUrl;
-        if (freshUrl) return freshUrl;
-      } catch {
-        // Ignore lookup error
-      }
-    }
-
     return null;
   }
 
@@ -193,19 +177,60 @@ class StillAudioEngine {
     }
   }
 
+  private async resolveStreamUrl(track: Track): Promise<string | null> {
+    const cachedUrl = await this.getCachedObjectUrl(track);
+    if (cachedUrl) return cachedUrl;
+    if (track.previewUrl) return track.previewUrl;
+    return this.refreshItunesPreview(track);
+  }
+
+  private async startAudioPlayback(audio: HTMLAudioElement, track: Track, token: number, url: string) {
+    try {
+      await audio.play();
+    } catch (err) {
+      if (token !== this.loadToken) return;
+      if ((err as Error)?.name === 'AbortError') return;
+
+      const fresh = await this.refreshItunesPreview(track);
+      if (token !== this.loadToken) return;
+
+      if (fresh && fresh !== url) {
+        audio.src = fresh;
+        audio.currentTime = 0;
+        try {
+          await audio.play();
+          return;
+        } catch (retryErr) {
+          if (token !== this.loadToken) return;
+          if ((retryErr as Error)?.name === 'AbortError') return;
+        }
+      }
+
+      if (!this.directMode) {
+        this.switchToDirectAudio(track, fresh || url, true);
+        return;
+      }
+
+      if ((err as Error)?.name !== 'NotAllowedError') {
+        this.callbacks?.onError('Unable to stream track right now');
+      }
+    }
+  }
+
   async loadTrack(track: Track, autoPlay: boolean): Promise<void> {
-    const token = ++this.loadToken;
     this.ensureContext();
     const audio = this.audio;
     if (!audio) return;
 
-    // Same track already loaded
+    // Already loaded with this exact track's URL: just play or pause
     if (this.loadedTrackId === track.id && audio.src) {
       if (autoPlay) {
         try {
           await audio.play();
-        } catch {
-          // Autoplay gesture restriction handled by user tap
+        } catch (err) {
+          if ((err as Error)?.name !== 'AbortError' && (err as Error)?.name !== 'NotAllowedError') {
+            this.callbacks?.onError('Tap play to resume audio');
+          }
         }
       } else {
         audio.pause();
@@ -213,53 +238,54 @@ class StillAudioEngine {
       return;
     }
 
+    // Already resolving this same track asynchronously: keep in-flight load and update desired play state
+    if (this.pendingTrackId === track.id) {
+      this.pendingAutoPlay = autoPlay;
+      return;
+    }
+
+    // Switching to a new track: immediately stop and detach previous track's audio source
+    const token = ++this.loadToken;
+    this.loadedTrackId = null;
+    this.pendingTrackId = track.id;
+    this.pendingAutoPlay = autoPlay;
+
+    // Fast-path synchronous URL assignment when online with a previewUrl so mobile gestures unlock cleanly
+    if (typeof navigator !== 'undefined' && navigator.onLine !== false && track.previewUrl) {
+      audio.pause();
+      this.pendingTrackId = null;
+      this.loadedTrackId = track.id;
+      audio.src = track.previewUrl;
+      audio.currentTime = 0;
+      if (this.pendingAutoPlay) {
+        await this.startAudioPlayback(audio, track, token, track.previewUrl);
+      }
+      return;
+    }
+
     audio.pause();
-    this.loadedTrackId = track.id;
+    audio.removeAttribute('src');
+    audio.load();
 
     const url = await this.resolveStreamUrl(track);
     if (token !== this.loadToken) return;
 
+    this.pendingTrackId = null;
     if (!url) {
       this.callbacks?.onError('Audio stream unavailable for this track');
       return;
     }
 
+    this.loadedTrackId = track.id;
     audio.src = url;
     audio.currentTime = 0;
 
-    if (autoPlay) {
-      try {
-        await audio.play();
-      } catch (err) {
-        if (token !== this.loadToken) return;
-        // If CORS or stale URL blocked Web Audio playback, try refreshing or switching to direct HTMLAudio
-        const fresh = await this.refreshItunesPreview(track);
-        if (token !== this.loadToken) return;
-
-        if (fresh && fresh !== url) {
-          audio.src = fresh;
-          try {
-            await audio.play();
-            return;
-          } catch {
-            // Fall through to direct fallback
-          }
-        }
-
-        // Fallback: direct <audio> without crossOrigin restriction
-        if (!this.directMode) {
-          this.switchToDirectAudio(fresh || url, autoPlay);
-          return;
-        }
-
-        if ((err as Error)?.name !== 'NotAllowedError') {
-          this.callbacks?.onError('Unable to stream track right now');
-        }
-      }
+    if (this.pendingAutoPlay) {
+      await this.startAudioPlayback(audio, track, token, url);
     }
   }
 
-  private switchToDirectAudio(url: string, autoPlay: boolean) {
+  private switchToDirectAudio(track: Track, url: string, autoPlay: boolean) {
     this.directMode = true;
     const oldPos = this.audio?.currentTime ?? 0;
     this.audio?.pause();
@@ -268,27 +294,40 @@ class StillAudioEngine {
     nextAudio.src = url;
     nextAudio.currentTime = oldPos;
     this.audio = nextAudio;
+    this.loadedTrackId = track.id;
+    this.pendingTrackId = null;
     if (autoPlay) {
-      void nextAudio.play().catch(() => {
-        this.callbacks?.onError('Tap play to start audio');
+      void nextAudio.play().catch((err) => {
+        if ((err as Error)?.name !== 'AbortError') {
+          this.callbacks?.onError('Tap play to start audio');
+        }
       });
     }
   }
 
   async play(track: Track): Promise<void> {
     this.ensureContext();
+    if (this.pendingTrackId === track.id) {
+      this.pendingAutoPlay = true;
+      return;
+    }
     if (!this.audio || this.loadedTrackId !== track.id || !this.audio.src) {
       await this.loadTrack(track, true);
       return;
     }
     try {
       await this.audio.play();
-    } catch {
-      await this.loadTrack(track, true);
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') {
+        await this.loadTrack(track, true);
+      }
     }
   }
 
   pause() {
+    if (this.pendingTrackId) {
+      this.pendingAutoPlay = false;
+    }
     this.audio?.pause();
   }
 

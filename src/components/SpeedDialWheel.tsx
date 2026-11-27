@@ -156,6 +156,7 @@ export const SpeedDialWheel: React.FC<SpeedDialWheelProps> = ({ tracks }) => {
                 else playTrack(track.id);
               } else {
                 setSelectedIndex(idx);
+                playTrack(track.id);
               }
             }}
             role="option"
