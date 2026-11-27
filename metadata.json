@@ -1,0 +1,8 @@
+{
+  "name": "Still — Music Streaming",
+  "description": "Minimalist music streaming platform featuring a recent-plays speed dial, arched album and now-playing views with an interactive arc scrubber, 5-band equalizer, synced lyrics, playlists, and a sleep timer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

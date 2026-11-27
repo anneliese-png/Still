@@ -1,0 +1,131 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: 'Montserrat', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --theme-1: #4f8cff;
+    --theme-2: #7be0d3;
+    --theme-rgb: 79, 140, 255;
+    --theme2-rgb: 123, 224, 211;
+
+    --surface: #eef1f7;
+    --surface-raised: #f4f6fb;
+    --surface-recessed: #e5e9f2;
+    --emboss-light: rgba(255, 255, 255, 0.92);
+    --emboss-dark: rgba(163, 177, 198, 0.38);
+    --emboss-border: rgba(255, 255, 255, 0.78);
+  }
+
+  .dark {
+    --surface: #14161e;
+    --surface-raised: #1a1d27;
+    --surface-recessed: #0e1016;
+    --emboss-light: rgba(255, 255, 255, 0.045);
+    --emboss-dark: rgba(0, 0, 0, 0.58);
+    --emboss-border: rgba(255, 255, 255, 0.07);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font-sans);
+  }
+
+  body {
+    background-color: var(--surface);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior-y: contain;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Minimal Embossed Surfaces */
+.emboss {
+  background: var(--surface-raised);
+  border: 1px solid var(--emboss-border);
+  box-shadow:
+    -5px -5px 12px var(--emboss-light),
+    6px 6px 16px var(--emboss-dark);
+}
+
+.emboss-sm {
+  background: var(--surface-raised);
+  border: 1px solid var(--emboss-border);
+  box-shadow:
+    -3px -3px 8px var(--emboss-light),
+    3px 4px 10px var(--emboss-dark);
+}
+
+.emboss-pill {
+  background: linear-gradient(145deg, var(--surface-raised), var(--surface));
+  border: 1px solid var(--emboss-border);
+  box-shadow:
+    -4px -4px 10px var(--emboss-light),
+    4px 5px 12px var(--emboss-dark),
+    inset 0 1px 0 var(--emboss-light);
+}
+
+.emboss-inset {
+  background: var(--surface-recessed);
+  border: 1px solid var(--emboss-border);
+  box-shadow:
+    inset 3px 3px 7px var(--emboss-dark),
+    inset -3px -3px 7px var(--emboss-light);
+}
+
+.theme-gradient {
+  background: linear-gradient(135deg, var(--theme-1), var(--theme-2));
+}
+
+.theme-glow {
+  box-shadow:
+    0 10px 26px -6px rgba(var(--theme-rgb), 0.42),
+    -3px -3px 10px var(--emboss-light);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@keyframes spin-disc {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-spin-disc {
+  animation: spin-disc 9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
